@@ -86,7 +86,8 @@ export function CartAssignments({
   const [nameFilter, setNameFilter] = useState('');
   const [editModal, setEditModal] = useState<{ id: string; field: 'publisher1' | 'publisher2'; currentValue: string } | null>(null);
   const [editRowModal, setEditRowModal] = useState<CartAssignment | null>(null);
-  const [members, setMembers] = useState<{ id: string; full_name: string }[]>([]);
+  const [members, setMembers] = useState<{ id: string; full_name: string; approved_carrinho?: boolean | null }[]>([]);
+  const memberOptions = members.filter(member => member.approved_carrinho === true);
   const [loading, setLoading] = useState(true);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [copyingFromPreviousMonth, setCopyingFromPreviousMonth] = useState(false);
@@ -120,10 +121,12 @@ export function CartAssignments({
       .getMembers()
       .then(data =>
         setMembers(
-          filterMembersEligibleForAssignments(data || []).map((m: any) => ({
-            id: m.id,
-            full_name: m.full_name,
-          })),
+          filterMembersEligibleForAssignments(data || [])
+            .map(member => ({
+              id: member.id,
+              full_name: member.full_name,
+              approved_carrinho: member.approved_carrinho,
+            })),
         ),
       )
       .catch(console.error);
@@ -600,7 +603,7 @@ export function CartAssignments({
                   className="w-full rounded-lg border border-border bg-card px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                 >
                   <option value="">A definir</option>
-                  {members.map(member => (
+                  {memberOptions.map(member => (
                     <option key={`p1-${member.id}`} value={member.full_name}>{member.full_name}</option>
                   ))}
                 </select>
@@ -613,7 +616,7 @@ export function CartAssignments({
                   className="w-full rounded-lg border border-border bg-card px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                 >
                   <option value="">A definir</option>
-                  {members.map(member => (
+                  {memberOptions.map(member => (
                     <option key={`p2-${member.id}`} value={member.full_name}>{member.full_name}</option>
                   ))}
                 </select>
@@ -849,7 +852,7 @@ export function CartAssignments({
           currentValue={editModal.currentValue}
           onClose={() => setEditModal(null)}
           onSave={handleSave}
-          members={members}
+          members={memberOptions}
         />
       )}
 
@@ -857,7 +860,7 @@ export function CartAssignments({
       {!readOnly && editRowModal && (
         <EditRowModal
           assignment={editRowModal}
-          members={members}
+          members={memberOptions}
           onClose={() => setEditRowModal(null)}
           onSave={handleSaveRow}
         />

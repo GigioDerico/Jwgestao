@@ -1120,15 +1120,12 @@ function MemberSelectModal({
   saving: boolean;
 }) {
   const [search, setSearch] = useState('');
-  const [onlyPrivileged, setOnlyPrivileged] = useState(true);
-  const [selected, setSelected] = useState(currentValue === 'A definir' ? '' : currentValue);
+  const [selected, setSelected] = useState(() => members.some(member => member.full_name === currentValue && hasPrivilegeForRole(member, role)) ? currentValue : '');
 
   const filteredMembers = members.filter(member => {
     const matchesSearch = member.full_name.toLowerCase().includes(search.toLowerCase());
     const isUnavailable = unavailableNames.has(member.full_name) && member.full_name !== selected;
-    const hasPrivilege = hasPrivilegeForRole(member, role);
-    const passesPrivilegeFilter = !onlyPrivileged || hasPrivilege || member.full_name === selected;
-    return matchesSearch && !isUnavailable && passesPrivilegeFilter;
+    return matchesSearch && !isUnavailable && hasPrivilegeForRole(member, role);
   });
 
   return (
@@ -1156,15 +1153,6 @@ function MemberSelectModal({
               autoFocus
             />
           </div>
-          <label className="mt-2 flex items-center gap-2 text-gray-600" style={{ fontSize: '0.85rem' }}>
-            <input
-              type="checkbox"
-              checked={onlyPrivileged}
-              onChange={event => setOnlyPrivileged(event.target.checked)}
-              className="h-4 w-4 rounded accent-[#35bdf8]"
-            />
-            Somente membros com privilégio para {label.toLowerCase()}
-          </label>
         </div>
         <div className="flex-1 overflow-y-auto p-2">
           <button
@@ -1234,15 +1222,14 @@ function AttendantsSelectModal({
   saving: boolean;
 }) {
   const [search, setSearch] = useState('');
-  const [onlyPrivileged, setOnlyPrivileged] = useState(true);
-  const [selected, setSelected] = useState<string[]>(currentValues);
+  const [selected, setSelected] = useState<string[]>(() => currentValues.filter(name =>
+    members.some(member => member.full_name === name && hasPrivilegeForRole(member, role)),
+  ));
 
   const filteredMembers = members.filter(member => {
     const matchesSearch = member.full_name.toLowerCase().includes(search.toLowerCase());
     const isBlocked = blockedNames.has(member.full_name) && !selected.includes(member.full_name);
-    const hasPrivilege = hasPrivilegeForRole(member, role);
-    const passesPrivilegeFilter = !onlyPrivileged || hasPrivilege || selected.includes(member.full_name);
-    return matchesSearch && !isBlocked && passesPrivilegeFilter;
+    return matchesSearch && !isBlocked && hasPrivilegeForRole(member, role);
   });
 
   const toggleMember = (fullName: string) => {
@@ -1280,15 +1267,6 @@ function AttendantsSelectModal({
               autoFocus
             />
           </div>
-          <label className="mt-2 flex items-center gap-2 text-gray-600" style={{ fontSize: '0.85rem' }}>
-            <input
-              type="checkbox"
-              checked={onlyPrivileged}
-              onChange={event => setOnlyPrivileged(event.target.checked)}
-              className="h-4 w-4 rounded accent-[#35bdf8]"
-            />
-            Somente membros com privilégio para indicadores
-          </label>
         </div>
         <div className="flex-1 overflow-y-auto p-2">
           {filteredMembers.map(member => {

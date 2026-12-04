@@ -430,7 +430,7 @@ export function AssignmentHistory({
       return a.memberName.localeCompare(b.memberName, 'pt-BR');
     };
 
-    const usePrivilegeFilter = eligibleMembers.length > 0 && enableDesignationFilter;
+    const usePrivilegeFilter = members !== undefined && enableDesignationFilter;
 
     if (usePrivilegeFilter && designationFilter !== 'all') {
       // Sugestões filtradas por privilégio para a designação selecionada
@@ -526,7 +526,7 @@ export function AssignmentHistory({
     // Comportamento padrão sem filtro por privilégio
     const eligibleIds = new Set(eligibleMembers.map(m => m.id as string));
     const isSuggestable = (item: MemberHistoryStats) =>
-      item.memberId !== null && (eligibleIds.size === 0 || eligibleIds.has(item.memberId));
+      item.memberId !== null && (members === undefined || eligibleIds.has(item.memberId));
 
     const byPriority = memberStats
       .filter(isSuggestable)
@@ -542,7 +542,7 @@ export function AssignmentHistory({
       .slice(0, 6);
 
     return { byPriority, overloaded, perDesignation: null as PerDesignationSuggestion[] | null, hasPrivilegeFilter: false };
-  }, [memberStats, eligibleMembers, designationFilter, designationOptions, enableDesignationFilter, sourceFilteredEntries]);
+  }, [memberStats, members, eligibleMembers, designationFilter, designationOptions, enableDesignationFilter, sourceFilteredEntries]);
 
   const recentEntries = useMemo(() => filteredEntries.slice(0, 250), [filteredEntries]);
 
