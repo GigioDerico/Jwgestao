@@ -17,7 +17,7 @@ import {
   parseWeekendSpeakerCongregation,
   serializeWeekendSpeakerCongregation,
 } from '../helpers';
-import { filterMembersEligibleForAssignments } from '../lib/assignment-member-eligibility';
+import { filterMembersEligibleForAssignments, getMeetingAssignmentMembers } from '../lib/assignment-member-eligibility';
 import { mapChristianLifeDraftsForSave, mapMinistryDraftsForSave } from '../lib/midweek-program-form';
 import { Plus, X, ChevronDown, BookOpen, MessageCircle, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -37,6 +37,26 @@ type MeetingEditField = {
   rowId: string;
   column: string;
 };
+function getEditModalMembers(
+  field: MeetingEditField,
+  members: any[],
+  midweekMeetings: any[],
+  weekendMeetings: any[],
+  audioVideoAssignments: AudioVideoRestrictionAssignment[],
+) {
+  if (field.mode !== 'member') return members;
+
+  const weekend = field.table === 'weekend_meetings';
+  const ministryTitle = field.table === 'midweek_ministry_parts'
+    ? midweekMeetings.flatMap(meeting => meeting.ministry_parts || []).find(part => part.id === field.rowId)?.title
+    : undefined;
+  const unavailableIds = weekend && field.column === 'watchtower_reader_id'
+    ? getUnavailableWeekendReaderIds(weekendMeetings.find(meeting => meeting.id === field.rowId)?.date, audioVideoAssignments)
+    : undefined;
+
+  return getMeetingAssignmentMembers(members, field.column, { weekend, ministryTitle, unavailableIds });
+}
+
 type MeetingFormMode = 'create' | 'edit';
 
 type AudioVideoRestrictionAssignment = {
@@ -813,13 +833,7 @@ export function AssignmentsPage() {
               currentValue: response.memberName, table, rowId: response.sourceId, column: response.slotKey });
           }} />
           {canEditAssignments && showEditModal && editField && <EditModal field={editField}
-            members={editField.table !== 'weekend_meetings' ? allMembers : allMembers.filter(member => {
-              if (editField.column === 'president_id') return member.gender === 'M' && (member.spiritual_status === 'anciao' || member.spiritual_status === 'servo_ministerial');
-              if (member.gender !== 'M') return false;
-              if (editField.column !== 'watchtower_reader_id') return true;
-              const meeting = weekendMeetings.find(item => item.id === editField.rowId);
-              return !getUnavailableWeekendReaderIds(meeting?.date, audioVideoAssignments).has(member.id);
-            })}
+            members={getEditModalMembers(editField, allMembers, midweekMeetings, weekendMeetings, audioVideoAssignments)}
             onClose={() => setShowEditModal(false)} onSave={saveAssignment} />}
         </>
       ) : (
@@ -877,11 +891,6 @@ function MeetingsAssignmentsContent({
     tertiaryValue?: string;
   }) => void;
 }) {
-  const weekendMaleMembers = allMembers.filter(member => member.gender === 'M');
-  const weekendPresidentMembers = weekendMaleMembers.filter(
-    member => member.spiritual_status === 'anciao' || member.spiritual_status === 'servo_ministerial',
-  );
-
   const getAssignmentUrl = async (meetingId: string, sourceType: string, sourceId: string, slotKey: string, memberId?: string | null) => {
     if (!memberId) throw new Error('Não foi possível identificar o membro desta designação para criar um link de resposta.');
     if (meetingType === 'weekend') await api.syncWeekendMeetingNotifications(meetingId);
@@ -938,24 +947,6 @@ function MeetingsAssignmentsContent({
         </button>
       </div>
     );
-  };
-
-  const getEditModalMembers = (field: MeetingEditField | null) => {
-    if (!field || field.mode !== 'member' || field.table !== 'weekend_meetings') {
-      return allMembers;
-    }
-
-    if (field.column === 'president_id') {
-      return weekendPresidentMembers;
-    }
-
-    if (field.column === 'watchtower_reader_id') {
-      const meeting = weekendMeetings.find(item => item.id === field.rowId);
-      const unavailableMemberIds = getUnavailableWeekendReaderIds(meeting?.date, audioVideoAssignments);
-      return weekendMaleMembers.filter(member => !unavailableMemberIds.has(member.id));
-    }
-
-    return weekendMaleMembers;
   };
 
   const today = new Date();
@@ -1776,7 +1767,7 @@ function MeetingsAssignmentsContent({
       {canEditAssignments && showEditModal && editField && (
         <EditModal
           field={editField}
-          members={getEditModalMembers(editField)}
+          members={getEditModalMembers(editField, allMembers, midweekMeetings, weekendMeetings, audioVideoAssignments)}
           onClose={onCloseModal}
           onSave={onSaveModal}
         />
@@ -2027,26 +2018,20 @@ function CreateMeetingModal({
   onSave: () => void;
   onDelete?: () => void;
 }) {
-  const memberOptions = members.map((member: any) => ({
-    id: member.id,
-    name: member.full_name,
-    gender: member.gender,
-    spiritualStatus: member.spiritual_status,
-  }));
-  const weekendMaleMemberOptions = memberOptions.filter(option => option.gender === 'M');
-  const weekendPresidentOptions = weekendMaleMemberOptions.filter(
-    option => option.spiritualStatus === 'anciao' || option.spiritualStatus === 'servo_ministerial',
-  );
-  const unavailableWeekendReaderIds = getUnavailableWeekendReaderIds(weekendDraft.date, audioVideoAssignments);
-  const weekendReaderOptions = weekendMaleMemberOptions.filter(
-    option => !unavailableWeekendReaderIds.has(option.id),
-  );
+  const getOptions = (column: string, ministryTitle?: string) =>
+    getMeetingAssignmentMembers(members, column, {
+      weekend: meetingType === 'weekend',
+      ministryTitle,
+      unavailableIds: column === 'watchtower_reader_id'
+        ? getUnavailableWeekendReaderIds(weekendDraft.date, audioVideoAssignments)
+        : undefined,
+    }).map(member => ({ id: member.id, name: member.full_name }));
 
   const renderMemberSelect = (
     value: string,
     onChange: (value: string) => void,
     label: string,
-    options = memberOptions,
+    column: string,
   ) => (
     <div>
       <label className="mb-1 block text-muted-foreground" style={{ fontSize: '0.8rem' }}>{label}</label>
@@ -2057,7 +2042,7 @@ function CreateMeetingModal({
         style={{ fontSize: '0.9rem' }}
       >
         <option value="">A definir</option>
-        {options.map(option => (
+        {getOptions(column).map(option => (
           <option key={option.id} value={option.id}>{option.name}</option>
         ))}
       </select>
@@ -2118,6 +2103,9 @@ function CreateMeetingModal({
           ? {
             ...part,
             title: value,
+            studentId: getOptions('student_id', value).some(option => option.id === part.studentId)
+              ? part.studentId
+              : '',
             assistantId: value === 'Discurso' ? '' : part.assistantId,
           }
           : part
@@ -2249,9 +2237,9 @@ function CreateMeetingModal({
                       className="w-full rounded-lg border border-border bg-card px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                     />
                   </div>
-                  {renderMemberSelect(midweekDraft.presidentId, value => setMidweekDraft(prev => ({ ...prev, presidentId: value })), 'Presidente')}
-                  {renderMemberSelect(midweekDraft.openingPrayerId, value => setMidweekDraft(prev => ({ ...prev, openingPrayerId: value })), 'Oração Inicial')}
-                  {renderMemberSelect(midweekDraft.closingPrayerId, value => setMidweekDraft(prev => ({ ...prev, closingPrayerId: value })), 'Oração Final')}
+                  {renderMemberSelect(midweekDraft.presidentId, value => setMidweekDraft(prev => ({ ...prev, presidentId: value })), 'Presidente', 'president_id')}
+                  {renderMemberSelect(midweekDraft.openingPrayerId, value => setMidweekDraft(prev => ({ ...prev, openingPrayerId: value })), 'Oração Inicial', 'opening_prayer_id')}
+                  {renderMemberSelect(midweekDraft.closingPrayerId, value => setMidweekDraft(prev => ({ ...prev, closingPrayerId: value })), 'Oração Final', 'closing_prayer_id')}
                   <div className="md:col-span-2 rounded-lg border border-border bg-card px-3 py-2 text-muted-foreground" style={{ fontSize: '0.85rem' }}>
                     Sala única desta programação: <span className="text-foreground">{MIDWEEK_PRIMARY_ROOM}</span>
                   </div>
@@ -2291,15 +2279,15 @@ function CreateMeetingModal({
                   </div>
                   {renderTimeField('Horário do discurso', midweekDraft.treasureTime, value => setMidweekDraft(prev => ({ ...prev, treasureTime: value })))}
                   {renderDurationField('Duração do discurso (min)', midweekDraft.treasureDuration, value => setMidweekDraft(prev => ({ ...prev, treasureDuration: value })))}
-                  {renderMemberSelect(midweekDraft.treasureSpeakerId, value => setMidweekDraft(prev => ({ ...prev, treasureSpeakerId: value })), 'Discurso de Tesouros')}
+                  {renderMemberSelect(midweekDraft.treasureSpeakerId, value => setMidweekDraft(prev => ({ ...prev, treasureSpeakerId: value })), 'Discurso de Tesouros', 'treasure_talk_speaker_id')}
                   <div />
                   {renderTimeField('Horário de joias espirituais', midweekDraft.gemsTime, value => setMidweekDraft(prev => ({ ...prev, gemsTime: value })))}
                   {renderDurationField('Duração de joias (min)', midweekDraft.gemsDuration, value => setMidweekDraft(prev => ({ ...prev, gemsDuration: value })))}
-                  {renderMemberSelect(midweekDraft.gemsSpeakerId, value => setMidweekDraft(prev => ({ ...prev, gemsSpeakerId: value })), 'Joias Espirituais')}
+                  {renderMemberSelect(midweekDraft.gemsSpeakerId, value => setMidweekDraft(prev => ({ ...prev, gemsSpeakerId: value })), 'Joias Espirituais', 'treasure_gems_speaker_id')}
                   <div />
                   {renderTimeField('Horário da leitura', midweekDraft.readingTime, value => setMidweekDraft(prev => ({ ...prev, readingTime: value })))}
                   {renderDurationField('Duração da leitura (min)', midweekDraft.readingDuration, value => setMidweekDraft(prev => ({ ...prev, readingDuration: value })))}
-                  {renderMemberSelect(midweekDraft.readingStudentId, value => setMidweekDraft(prev => ({ ...prev, readingStudentId: value })), 'Leitura da Bíblia')}
+                  {renderMemberSelect(midweekDraft.readingStudentId, value => setMidweekDraft(prev => ({ ...prev, readingStudentId: value })), 'Leitura da Bíblia', 'treasure_reading_student_id')}
                 </div>
               </div>
 
@@ -2366,7 +2354,7 @@ function CreateMeetingModal({
                             className="w-full rounded-lg border border-border bg-card px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                           >
                             <option value="">A definir</option>
-                            {memberOptions.map(option => (
+                            {getOptions('student_id', part.title).map(option => (
                               <option key={`student-${index}-${option.id}`} value={option.id}>{option.name}</option>
                             ))}
                           </select>
@@ -2382,7 +2370,7 @@ function CreateMeetingModal({
                             className="w-full rounded-lg border border-border bg-card px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                           >
                             <option value="">A definir</option>
-                            {memberOptions.map(option => (
+                            {getOptions('assistant_id', part.title).map(option => (
                               <option key={`assistant-${index}-${option.id}`} value={option.id}>{option.name}</option>
                             ))}
                           </select>
@@ -2455,7 +2443,7 @@ function CreateMeetingModal({
                             className="w-full rounded-lg border border-border bg-card px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                           />
                         </div>
-                        {renderMemberSelect(part.speakerId, value => updateChristianLifePart(index, 'speakerId', value), 'Designado')}
+                        {renderMemberSelect(part.speakerId, value => updateChristianLifePart(index, 'speakerId', value), 'Designado', 'speaker_id')}
                       </div>
                     </div>
                   ))}
@@ -2503,8 +2491,8 @@ function CreateMeetingModal({
                     <>
                       {renderTimeField('Horário do estudo bíblico', midweekDraft.cbsTime, value => setMidweekDraft(prev => ({ ...prev, cbsTime: value })))}
                       {renderDurationField('Duração do estudo bíblico (min)', midweekDraft.cbsDuration, value => setMidweekDraft(prev => ({ ...prev, cbsDuration: value })))}
-                      {renderMemberSelect(midweekDraft.cbsConductorId, value => setMidweekDraft(prev => ({ ...prev, cbsConductorId: value })), 'Dirigente do EBC')}
-                      {renderMemberSelect(midweekDraft.cbsReaderId, value => setMidweekDraft(prev => ({ ...prev, cbsReaderId: value })), 'Leitor do EBC')}
+                      {renderMemberSelect(midweekDraft.cbsConductorId, value => setMidweekDraft(prev => ({ ...prev, cbsConductorId: value })), 'Dirigente do EBC', 'cbs_conductor_id')}
+                      {renderMemberSelect(midweekDraft.cbsReaderId, value => setMidweekDraft(prev => ({ ...prev, cbsReaderId: value })), 'Leitor do EBC', 'cbs_reader_id')}
                     </>
                   )}
                   {renderTimeField('Horário dos comentários finais', midweekDraft.closingCommentsTime, value => setMidweekDraft(prev => ({ ...prev, closingCommentsTime: value })))}
@@ -2537,7 +2525,7 @@ function CreateMeetingModal({
                 weekendDraft.presidentId,
                 value => setWeekendDraft(prev => ({ ...prev, presidentId: value })),
                 'Presidente',
-                weekendPresidentOptions,
+                'president_id',
               )}
               <div className="md:col-span-2">
                 <label className="flex items-center gap-3 cursor-pointer select-none">
@@ -2604,13 +2592,13 @@ function CreateMeetingModal({
                     weekendDraft.watchtowerConductorId,
                     value => setWeekendDraft(prev => ({ ...prev, watchtowerConductorId: value })),
                     'Dirigente da Sentinela',
-                    weekendMaleMemberOptions,
+                    'watchtower_conductor_id',
                   )}
                   {renderMemberSelect(
                     weekendDraft.watchtowerReaderId,
                     value => setWeekendDraft(prev => ({ ...prev, watchtowerReaderId: value })),
                     'Leitor da Sentinela',
-                    weekendReaderOptions,
+                    'watchtower_reader_id',
                   )}
                 </>
               )}
@@ -2630,7 +2618,7 @@ function CreateMeetingModal({
                   weekendDraft.closingPrayerId,
                   value => setWeekendDraft(prev => ({ ...prev, closingPrayerId: value })),
                   'Oração Final',
-                  weekendMaleMemberOptions,
+                  'closing_prayer_id',
                 )
               )}
             </div>
