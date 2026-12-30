@@ -26,6 +26,7 @@ import { AssignmentHistory } from './AssignmentHistory';
 import { ManagedMeetingConfirmations } from './meeting-assignments/ManagedMeetingConfirmations';
 import { getMeetingAssignmentResponses } from '../lib/meeting-assignments';
 import { getRecipientMeetingAssignmentUrl } from '../lib/meeting-assignment-links';
+import { getNextMeetingDate } from '../lib/meeting-calendar';
 
 type MeetingEditField = {
   label: string;
@@ -212,6 +213,7 @@ export function AssignmentsPage() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [editField, setEditField] = useState<MeetingEditField | null>(null);
   const [showCreateMeetingModal, setShowCreateMeetingModal] = useState(false);
+  const [loadingMeetingDates, setLoadingMeetingDates] = useState(false);
   const [meetingFormMode, setMeetingFormMode] = useState<MeetingFormMode>('create');
   const [createMeetingType, setCreateMeetingType] = useState<'midweek' | 'weekend'>('midweek');
   const [midweekDraft, setMidweekDraft] = useState(createEmptyMidweekDraft());
@@ -269,12 +271,26 @@ export function AssignmentsPage() {
     setShowEditModal(true);
   };
 
-  const openCreateMeetingModal = () => {
-    setMeetingFormMode('create');
-    setCreateMeetingType(meetingType);
-    setMidweekDraft(createEmptyMidweekDraft());
-    setWeekendDraft(createEmptyWeekendDraft());
-    setShowCreateMeetingModal(true);
+  const openCreateMeetingModal = async () => {
+    setLoadingMeetingDates(true);
+    try {
+      const weekdays = await api.getMeetingWeekdays({ fresh: true });
+      setMeetingFormMode('create');
+      setCreateMeetingType(meetingType);
+      setMidweekDraft({
+        ...createEmptyMidweekDraft(),
+        date: getNextMeetingDate(weekdays.midweek, midweekMeetings.map(meeting => meeting.date)),
+      });
+      setWeekendDraft({
+        ...createEmptyWeekendDraft(),
+        date: getNextMeetingDate(weekdays.weekend, weekendMeetings.map(meeting => meeting.date)),
+      });
+      setShowCreateMeetingModal(true);
+    } catch {
+      toast.error('Não foi possível consultar os dias das reuniões. Tente novamente.');
+    } finally {
+      setLoadingMeetingDates(false);
+    }
   };
 
   const changeView = (nextView: 'designation' | 'confirmations' | 'history') => {
@@ -762,7 +778,8 @@ export function AssignmentsPage() {
             {canCreateAssignments && (
               <button
                 onClick={openCreateMeetingModal}
-                className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-primary-foreground transition-colors hover:bg-primary/90"
+                disabled={loading || loadingMeetingDates}
+                className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
               >
                 <Plus size={16} />
                 <span style={{ fontSize: '0.9rem' }}>Nova Reunião</span>

@@ -1,9 +1,11 @@
+import { formatMeetingDate, MEETING_WEEKDAYS, type MeetingWeekdays } from './meeting-calendar';
+
 export interface AudioVideoMeetingDate {
   date: string;
-  weekday: 'Quinta' | 'Domingo';
+  weekday: string;
 }
 
-export function getMeetingDatesForMonth(monthIndex: number, year: number): AudioVideoMeetingDate[] {
+export function getMeetingDatesForMonth(monthIndex: number, year: number, days: MeetingWeekdays): AudioVideoMeetingDate[] {
   const lastDay = new Date(year, monthIndex + 1, 0).getDate();
   const dates: AudioVideoMeetingDate[] = [];
 
@@ -11,17 +13,13 @@ export function getMeetingDatesForMonth(monthIndex: number, year: number): Audio
     const currentDate = new Date(year, monthIndex, day, 12);
     const weekday = currentDate.getDay();
 
-    if (weekday !== 4 && weekday !== 0) {
+    if (weekday !== days.midweek && weekday !== days.weekend) {
       continue;
     }
 
     dates.push({
-      date: [
-        year,
-        String(monthIndex + 1).padStart(2, '0'),
-        String(day).padStart(2, '0'),
-      ].join('-'),
-      weekday: weekday === 4 ? 'Quinta' : 'Domingo',
+      date: formatMeetingDate(currentDate),
+      weekday: MEETING_WEEKDAYS[weekday],
     });
   }
 

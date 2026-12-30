@@ -3,6 +3,7 @@ import { supabase } from './supabase';
 import { readThroughCache } from './offline-cache';
 import { Database } from './supabase-types';
 import { getMeetingDatesForMonth } from './audio-video-calendar';
+import { DEFAULT_MEETING_WEEKDAYS, validateMeetingWeekdays, type MeetingWeekdays } from './meeting-calendar';
 import { buildFieldServiceWeekdayRow, FIELD_SERVICE_WEEKDAYS, getSaturdaysForMonth } from './field-service-calendar';
 import { buildPublicAppUrl } from './public-url';
 import type { AssignmentNotification } from '../types';
@@ -507,8 +508,8 @@ async function upsertAssignmentNotificationSlot(input: {
 }
 
 export const api = {
-  async getAppSetting(key: string) {
-    return readThroughCache(`app_setting:${key}`, async () => {
+  async getAppSetting(key: string, { fresh = false } = {}) {
+    const fetchSetting = async () => {
       const { data, error } = await supabase
         .from('app_settings')
         .select('value')
@@ -517,7 +518,17 @@ export const api = {
 
       if (error) throw new Error(`Erro ao buscar configuração: ${error.message}`);
       return data?.value || null;
-    });
+    };
+    return fresh ? fetchSetting() : readThroughCache(`app_setting:${key}`, fetchSetting);
+  },
+
+  async getMeetingWeekdays(options?: { fresh?: boolean }): Promise<MeetingWeekdays> {
+    const stored = await this.getAppSetting('meeting_weekdays', options);
+    return stored === null ? DEFAULT_MEETING_WEEKDAYS : validateMeetingWeekdays(JSON.parse(stored));
+  },
+
+  async setMeetingWeekdays(days: MeetingWeekdays) {
+    await this.setAppSetting('meeting_weekdays', JSON.stringify(validateMeetingWeekdays(days)));
   },
 
   async setAppSetting(key: string, value: string) {
@@ -1223,8 +1234,11 @@ export const api = {
   },
 
   async ensureAudioVideoAssignmentsForMonth(monthIndex: number, year: number) {
-    const meetingDates = getMeetingDatesForMonth(monthIndex, year);
-    const existingAssignments = await this.getAudioVideoAssignments(monthIndex, year);
+    const [weekdays, existingAssignments] = await Promise.all([
+      this.getMeetingWeekdays({ fresh: true }),
+      this.getAudioVideoAssignments(monthIndex, year),
+    ]);
+    const meetingDates = getMeetingDatesForMonth(monthIndex, year, weekdays);
     const existingDates = new Set(existingAssignments.map(assignment => assignment.date));
     let createdCount = 0;
 
@@ -1251,6 +1265,7 @@ export const api = {
     return {
       assignments,
       createdCount,
+      weekdays,
     };
   },
 

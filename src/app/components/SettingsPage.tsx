@@ -9,6 +9,7 @@ import {
   isMemberEligibleForAssignments,
 } from '../lib/assignment-member-eligibility';
 import { DEFAULT_CONGREGATION_NAME, isValidTimeValue } from '../lib/midweek-schedule';
+import { MEETING_WEEKDAYS, validateMeetingWeekdays, type MeetingWeekdays } from '../lib/meeting-calendar';
 import { supabase } from '../lib/supabase';
 import { WhatsAppConnectionCard } from './WhatsAppConnectionCard';
 
@@ -56,6 +57,7 @@ export function SettingsPage() {
   const [savingCongregationName, setSavingCongregationName] = useState(false);
   const [midweekMeetingTime, setMidweekMeetingTime] = useState('');
   const [weekendMeetingTime, setWeekendMeetingTime] = useState('');
+  const [meetingWeekdays, setMeetingWeekdays] = useState<MeetingWeekdays | null>(null);
   const [uazapiInstance, setUazapiInstance] = useState('');
   const [uazapiToken, setUazapiToken] = useState('');
 
@@ -120,6 +122,9 @@ export function SettingsPage() {
   useEffect(() => {
     fetchGroups();
     fetchCongregationName();
+    api.getMeetingWeekdays({ fresh: true })
+      .then(setMeetingWeekdays)
+      .catch(() => toast.error('Erro ao carregar os dias das reuniões.'));
   }, []);
 
   useEffect(() => {
@@ -250,10 +255,12 @@ export function SettingsPage() {
 
     setSavingCongregationName(true);
     try {
+      if (meetingWeekdays) validateMeetingWeekdays(meetingWeekdays);
       await Promise.all([
         api.setAppSetting('congregation_name', congregationName.trim()),
         api.setAppSetting('midweek_meeting_time', normalizedMidweekTime),
         api.setAppSetting('weekend_meeting_time', normalizedWeekendTime),
+        ...(meetingWeekdays ? [api.setMeetingWeekdays(meetingWeekdays)] : []),
         api.setAppSetting('uazapi_instance', uazapiInstance.trim()),
         api.setAppSetting('uazapi_token', uazapiToken.trim()),
       ]);
@@ -300,6 +307,28 @@ export function SettingsPage() {
       </div>
 
       <div className="rounded-xl border border-border bg-card p-4">
+        <div className="mb-3 grid gap-3 sm:grid-cols-2">
+          {([
+            ['midweek', 'Dia da reunião de meio de semana'],
+            ['weekend', 'Dia da reunião de fim de semana'],
+          ] as const).map(([kind, label]) => (
+            <label key={kind} className="block text-sm text-muted-foreground">
+              {label}
+              <select
+                value={meetingWeekdays?.[kind] ?? ''}
+                disabled={!meetingWeekdays || savingCongregationName}
+                onChange={event => {
+                  const day = Number(event.target.value);
+                  setMeetingWeekdays(previous => previous && { ...previous, [kind]: day });
+                }}
+                className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+              >
+                {!meetingWeekdays && <option value="">Indisponível</option>}
+                {MEETING_WEEKDAYS.map((weekday, day) => <option key={weekday} value={day}>{weekday}</option>)}
+              </select>
+            </label>
+          ))}
+        </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1">
             <label className="mb-1 block text-muted-foreground" style={{ fontSize: '0.8rem' }}>Nome da congregação</label>

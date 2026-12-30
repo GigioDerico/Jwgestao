@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { api } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import { getMeetingDatesForMonth, type AudioVideoMeetingDate } from '../lib/audio-video-calendar';
+import { MEETING_WEEKDAYS, type MeetingWeekdays } from '../lib/meeting-calendar';
 import { downloadElementAsImage, downloadElementAsPdf } from '../lib/dom-export';
 import { isMemberEligibleForAssignments } from '../lib/assignment-member-eligibility';
 import { ExportActions } from './ExportActions';
@@ -101,6 +102,7 @@ export function AudioVideoAssignments({
   const [currentMonth, setCurrentMonth] = useState(today.getMonth());
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   const [data, setData] = useState<AudioVideoAssignment[]>([]);
+  const [meetingWeekdays, setMeetingWeekdays] = useState<MeetingWeekdays | null>(null);
   const [members, setMembers] = useState<MemberOption[]>([]);
   const [editModal, setEditModal] = useState<{ id: string; field: AudioVideoRoleKey; value: string } | null>(null);
   const [attendantsModal, setAttendantsModal] = useState<{ id: string; values: string[] } | null>(null);
@@ -112,21 +114,22 @@ export function AudioVideoAssignments({
   const [hiddenDates, setHiddenDates] = useState<Set<string>>(new Set());
   const exportRef = useRef<HTMLDivElement>(null);
 
-  const meetingDates = getMeetingDatesForMonth(currentMonth, currentYear);
-  const meetingDateSet = new Set(meetingDates.map(item => item.date));
-  const assignmentByDate = new Map<string, AudioVideoAssignment>();
+  const meetingDates = meetingWeekdays ? getMeetingDatesForMonth(currentMonth, currentYear, meetingWeekdays) : [];
+  const calendarByDate = new Map<string, CalendarRow>(
+    meetingDates.map(meetingDate => [meetingDate.date, { ...meetingDate, assignment: null }]),
+  );
 
   for (const assignment of data) {
-    if (!meetingDateSet.has(assignment.date) || assignmentByDate.has(assignment.date)) {
-      continue;
-    }
-    assignmentByDate.set(assignment.date, assignment);
+    const row = calendarByDate.get(assignment.date);
+    if (row?.assignment) continue;
+    calendarByDate.set(assignment.date, {
+      date: assignment.date,
+      weekday: row?.weekday ?? assignment.weekday,
+      assignment,
+    });
   }
 
-  const calendarRows: CalendarRow[] = meetingDates.map(meetingDate => ({
-    ...meetingDate,
-    assignment: assignmentByDate.get(meetingDate.date) || null,
-  }));
+  const calendarRows = [...calendarByDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   const normalizeFilterText = (value: string) =>
     value
       .normalize('NFD')
@@ -154,7 +157,6 @@ export function AudioVideoAssignments({
     : calendarRows;
   const visibleCalendarRows = filteredCalendarRows.filter(row => !hiddenDates.has(row.date));
   const exportCalendarRows = calendarRows.filter(row => !hiddenDates.has(row.date));
-  const isMonthGenerated = calendarRows.length > 0 && calendarRows.every(row => Boolean(row.assignment));
 
   const currentEditAssignment = editModal ? data.find(item => item.id === editModal.id) || null : null;
   const currentAttendantsAssignment = attendantsModal ? data.find(item => item.id === attendantsModal.id) || null : null;
@@ -269,19 +271,6 @@ export function AudioVideoAssignments({
     );
   };
 
-  const fetchAssignments = async () => {
-    try {
-      setLoading(true);
-      const rows = await api.getAudioVideoAssignments(currentMonth, currentYear);
-      setData(rows);
-    } catch (err) {
-      console.error(err);
-      toast.error('Erro ao carregar designações de áudio e vídeo.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
     loadEligibleMembers().catch(error => {
         console.error(error);
@@ -290,8 +279,23 @@ export function AudioVideoAssignments({
   }, []);
 
   useEffect(() => {
-    fetchAssignments();
+    let active = true;
+    setLoading(true);
     setHiddenDates(new Set());
+    Promise.allSettled([
+      api.getAudioVideoAssignments(currentMonth, currentYear),
+      api.getMeetingWeekdays(),
+    ]).then(([assignments, weekdays]) => {
+      if (!active) return;
+      setData(assignments.status === 'fulfilled' ? assignments.value : []);
+      setMeetingWeekdays(weekdays.status === 'fulfilled' ? weekdays.value : null);
+      if (assignments.status === 'rejected') toast.error('Erro ao carregar designações de áudio e vídeo.');
+      if (weekdays.status === 'rejected') toast.error('Erro ao carregar os dias das reuniões.');
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
   }, [currentMonth, currentYear]);
 
   const prevMonth = () => {
@@ -452,6 +456,7 @@ export function AudioVideoAssignments({
       setGenerating(true);
       const result = await api.ensureAudioVideoAssignmentsForMonth(currentMonth, currentYear);
       setData(result.assignments);
+      setMeetingWeekdays(result.weekdays);
 
       if (result.createdCount > 0) {
         toast.success(`${result.createdCount} dia(s) criado(s) para ${MONTHS[currentMonth]} ${currentYear}.`);
@@ -699,13 +704,13 @@ export function AudioVideoAssignments({
     >
       <div className="bg-card rounded-xl border border-border p-3 shadow-sm">
         <div className="flex items-center justify-between">
-          <button onClick={prevMonth} className="rounded-lg p-2 transition-colors hover:bg-gray-100">
+          <button onClick={prevMonth} disabled={generating || saving} className="rounded-lg p-2 transition-colors hover:bg-gray-100 disabled:opacity-50">
             <ChevronLeft size={18} className="text-gray-600" />
           </button>
           <h3 className="text-foreground" style={{ fontSize: '1rem' }}>
             {MONTHS[currentMonth]} {currentYear}
           </h3>
-          <button onClick={nextMonth} className="rounded-lg p-2 transition-colors hover:bg-gray-100">
+          <button onClick={nextMonth} disabled={generating || saving} className="rounded-lg p-2 transition-colors hover:bg-gray-100 disabled:opacity-50">
             <ChevronRight size={18} className="text-gray-600" />
           </button>
         </div>
@@ -749,7 +754,7 @@ export function AudioVideoAssignments({
               Exportação do mês visível
             </p>
             <p className="text-muted-foreground" style={{ fontSize: '14px' }}>
-              Exporta a grade de quinta e domingo do mês atualmente selecionado.
+              Exporta a escala visível do mês selecionado.
             </p>
           </div>
           <ExportActions
@@ -763,13 +768,15 @@ export function AudioVideoAssignments({
         </div>
       )}
 
-      {canCreate && !isMonthGenerated && (
+      {canCreate && (
         <div className="bg-card rounded-xl border border-border shadow-sm">
           <div className="border-b border-border px-4 py-3 md:flex md:items-center md:justify-between">
             <div>
               <h4 className="text-foreground" style={{ fontSize: '0.95rem' }}>Gerar escala do mês</h4>
               <p className="text-muted-foreground" style={{ fontSize: '14px' }}>
-                Serão considerados apenas os dias de quinta e domingo do mês selecionado.
+                {meetingWeekdays
+                  ? `Dias configurados: ${MEETING_WEEKDAYS[meetingWeekdays.midweek]} e ${MEETING_WEEKDAYS[meetingWeekdays.weekend]}.`
+                  : 'A geração consulta os dias das reuniões nas Configurações.'}
               </p>
             </div>
             <button
