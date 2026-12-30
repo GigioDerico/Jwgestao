@@ -80,7 +80,6 @@ export function FieldServiceAssignments({
   const [addSaturdayModal, setAddSaturdayModal] = useState(false);
   const [addRuralSaturdayModal, setAddRuralSaturdayModal] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [groupsLoaded, setGroupsLoaded] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState<'image' | 'pdf' | null>(null);
@@ -93,8 +92,6 @@ export function FieldServiceAssignments({
     } catch (err) {
       console.error(err);
       toast.error('Erro ao carregar grupos de serviço.');
-    } finally {
-      setGroupsLoaded(true);
     }
   };
 
@@ -167,7 +164,7 @@ export function FieldServiceAssignments({
       return true;
     }
 
-    toast.error('Clique em "Gerar mês" para criar a estrutura deste mês.');
+    toast.error('Use o botão de geração para criar as linhas que faltam neste mês.');
     return false;
   };
 
@@ -317,16 +314,6 @@ export function FieldServiceAssignments({
   const missingOptionalWeekdays = OPTIONAL_WEEKDAYS.filter(day =>
     !data.some(item => item.category === day.category)
   );
-  const hasFixedCategoriesGenerated = FIELD_SERVICE_WEEKDAYS.every(day =>
-    day.optional || data.some(item => item.category === day.category)
-  );
-  const hasSaturdayRowsGenerated = saturdays.every(saturday =>
-    data.some(item => item.category === 'Sábado' && item.weekday === saturday.label)
-  );
-  const hasSundayRowsGenerated = groupsLoaded && groups.every(group =>
-    data.some(item => item.category === 'Domingo' && item.responsible === group.name)
-  );
-  const isMonthGenerated = hasFixedCategoriesGenerated && hasSaturdayRowsGenerated && hasSundayRowsGenerated;
 
   const handleAddSundayGroup = async (groupName: string) => {
     if (!canCreate) {
@@ -690,13 +677,15 @@ export function FieldServiceAssignments({
         </div>
       )}
 
-      {canCreate && !isMonthGenerated && (
+      {canCreate && (
         <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
           <div className="border-b border-border px-4 py-3 md:flex md:items-center md:justify-between">
             <div>
               <h4 className="text-foreground" style={{ fontSize: '0.95rem' }}>Gerar saídas do mês</h4>
               <p className="text-muted-foreground" style={{ fontSize: MIN_FONT_SIZE }}>
-                Meses novos incluem quarta e quinta, que podem ser excluídas. Sábado segue o calendário e domingo tem uma linha por grupo.
+                {data.length > 0
+                  ? 'Preenche as linhas obrigatórias que faltam e mantém as designações já salvas.'
+                  : 'Meses novos incluem quarta e quinta, que podem ser excluídas. Sábado segue o calendário e domingo tem uma linha por grupo.'}
               </p>
             </div>
             <button
@@ -706,15 +695,8 @@ export function FieldServiceAssignments({
               className="mt-3 inline-flex items-center rounded-lg bg-primary px-4 py-2 text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60 md:mt-0"
               style={{ fontSize: MIN_FONT_SIZE }}
             >
-              {generating ? 'Gerando...' : 'Gerar mês'}
+              {generating ? 'Gerando...' : data.length > 0 ? 'Gerar mês novamente' : 'Gerar mês'}
             </button>
-          </div>
-          <div className="px-4 py-3">
-            <p className="text-muted-foreground" style={{ fontSize: MIN_FONT_SIZE }}>
-              {loading
-                ? 'Carregando saídas salvas deste mês...'
-                : 'Antes da geração, a tela já mostra a estrutura esperada. Clique em uma linha não gerada para ver a orientação.'}
-            </p>
           </div>
         </div>
       )}
