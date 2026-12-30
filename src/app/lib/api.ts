@@ -3,7 +3,7 @@ import { supabase } from './supabase';
 import { readThroughCache } from './offline-cache';
 import { Database } from './supabase-types';
 import { getMeetingDatesForMonth } from './audio-video-calendar';
-import { getSaturdaysForMonth } from './field-service-calendar';
+import { buildFieldServiceWeekdayRow, FIELD_SERVICE_WEEKDAYS, getSaturdaysForMonth } from './field-service-calendar';
 import { buildPublicAppUrl } from './public-url';
 import type { AssignmentNotification } from '../types';
 import { respondToMeetingAssignment } from './meeting-assignments';
@@ -1332,42 +1332,9 @@ export const api = {
     const existingAssignments = await this.getFieldServiceAssignments(monthIndex, year);
     const groups = await this.getFieldServiceGroups();
     const expectedRows: CreateFieldServiceAssignmentInput[] = [
-      {
-        month: monthIndex + 1,
-        year,
-        weekday: 'Segunda-feira',
-        time: '08:45',
-        responsible: 'A definir',
-        location: 'Salão do Reino',
-        category: 'Segunda-feira',
-      },
-      {
-        month: monthIndex + 1,
-        year,
-        weekday: 'Terça-feira',
-        time: '16:30',
-        responsible: 'A definir',
-        location: 'Salão do Reino',
-        category: 'Terça-feira',
-      },
-      {
-        month: monthIndex + 1,
-        year,
-        weekday: 'Quarta-feira',
-        time: '08:45',
-        responsible: 'A definir',
-        location: 'Salão do Reino',
-        category: 'Quarta-feira',
-      },
-      {
-        month: monthIndex + 1,
-        year,
-        weekday: 'Sexta-feira',
-        time: '08:45',
-        responsible: 'A definir',
-        location: 'Salão do Reino',
-        category: 'Sexta-feira',
-      },
+      ...FIELD_SERVICE_WEEKDAYS
+        .filter(day => !day.optional || existingAssignments.length === 0)
+        .map(day => buildFieldServiceWeekdayRow(day, monthIndex, year)),
       ...getSaturdaysForMonth(monthIndex, year).map(saturday => ({
         month: monthIndex + 1,
         year,
@@ -1388,38 +1355,22 @@ export const api = {
       })),
     ];
 
-    const fixedCategories = new Set(['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Sexta-feira']);
-    let createdCount = 0;
+    const missingRows = expectedRows.filter(row => !existingAssignments.some(assignment => {
+      if (assignment.category !== row.category) return false;
+      if (row.category === 'Sábado') return assignment.weekday === row.weekday;
+      if (row.category === 'Domingo') return assignment.responsible === row.responsible;
+      return true;
+    }));
 
-    for (const row of expectedRows) {
-      const exists = existingAssignments.some(assignment => {
-        if (fixedCategories.has(row.category)) {
-          return assignment.category === row.category;
-        }
-
-        if (row.category === 'Sábado') {
-          return assignment.category === 'Sábado' && assignment.weekday === row.weekday;
-        }
-
-        if (row.category === 'Domingo') {
-          return assignment.category === 'Domingo' && assignment.responsible === row.responsible;
-        }
-
-        return false;
-      });
-
-      if (exists) {
-        continue;
-      }
-
-      await this.createFieldServiceAssignment(row);
-      createdCount += 1;
+    if (missingRows.length > 0) {
+      const { error } = await supabase.from('field_service_assignments').insert(missingRows);
+      if (error) throw new Error(formatDatabaseWriteError('Erro ao gerar saídas de campo', error));
     }
 
     const assignments = await this.getFieldServiceAssignments(monthIndex, year);
     return {
       assignments,
-      createdCount,
+      createdCount: missingRows.length,
     };
   },
 

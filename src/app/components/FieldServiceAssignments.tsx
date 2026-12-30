@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Plus, Search, Trash2, X } from 'lucide-react
 import { toast } from 'sonner';
 import { api, type FieldServiceGroupOption } from '../lib/api';
 import { downloadElementAsImage, downloadElementAsPdf } from '../lib/dom-export';
-import { getSaturdaysForMonth } from '../lib/field-service-calendar';
+import { buildFieldServiceWeekdayRow, FIELD_SERVICE_WEEKDAYS, getSaturdaysForMonth, type FieldServiceWeekday } from '../lib/field-service-calendar';
 import { filterMembersEligibleForAssignments } from '../lib/assignment-member-eligibility';
 import { ExportActions } from './ExportActions';
 import type { FieldServiceAssignment } from '../types';
@@ -14,10 +14,7 @@ const MONTHS = [
 ];
 
 type FieldServiceCategory =
-  | 'Segunda-feira'
-  | 'Terça-feira'
-  | 'Quarta-feira'
-  | 'Sexta-feira'
+  | FieldServiceWeekday['category']
   | 'Sábado'
   | 'Domingo'
   | 'Sábado - Rural';
@@ -38,25 +35,14 @@ const CATEGORY_COLORS: Record<FieldServiceCategory, { bg: string; header: string
   'Segunda-feira': { bg: 'bg-emerald-50/40', header: 'bg-emerald-500', border: 'border-emerald-200' },
   'Terça-feira': { bg: 'bg-emerald-50/50', header: 'bg-emerald-600', border: 'border-emerald-200' },
   'Quarta-feira': { bg: 'bg-teal-50/50', header: 'bg-teal-600', border: 'border-teal-200' },
+  'Quinta-feira': { bg: 'bg-sky-50/50', header: 'bg-sky-600', border: 'border-sky-200' },
   'Sexta-feira': { bg: 'bg-cyan-50/50', header: 'bg-cyan-600', border: 'border-cyan-200' },
   'Sábado': { bg: 'bg-green-50/50', header: 'bg-green-600', border: 'border-green-200' },
   'Sábado - Rural': { bg: 'bg-lime-50/50', header: 'bg-lime-600', border: 'border-lime-200' },
   'Domingo': { bg: 'bg-emerald-50/50', header: 'bg-emerald-700', border: 'border-emerald-200' },
 };
 
-const FIXED_DEFAULTS: Record<'Segunda-feira' | 'Terça-feira' | 'Quarta-feira' | 'Sexta-feira', { time: string; location: string }> = {
-  'Segunda-feira': { time: '08:45', location: 'Salão do Reino' },
-  'Terça-feira': { time: '16:30', location: 'Salão do Reino' },
-  'Quarta-feira': { time: '08:45', location: 'Salão do Reino' },
-  'Sexta-feira': { time: '08:45', location: 'Salão do Reino' },
-};
-
-const FIXED_CATEGORIES: Array<'Segunda-feira' | 'Terça-feira' | 'Quarta-feira' | 'Sexta-feira'> = [
-  'Segunda-feira',
-  'Terça-feira',
-  'Quarta-feira',
-  'Sexta-feira',
-];
+const OPTIONAL_WEEKDAYS = FIELD_SERVICE_WEEKDAYS.filter(day => day.optional);
 
 const FIXED_RESPONSIBLE_OPTIONS = ['Irmãs Pioneiras', 'Superintendente'] as const;
 const FIELD_SERVICE_FONT_FAMILY = 'Calibri, Arial, sans-serif';
@@ -100,19 +86,6 @@ export function FieldServiceAssignments({
   const [exporting, setExporting] = useState<'image' | 'pdf' | null>(null);
   const exportRef = useRef<HTMLDivElement>(null);
 
-  const fetchAssignments = async () => {
-    try {
-      setLoading(true);
-      const rows = await api.getFieldServiceAssignments(currentMonth, currentYear);
-      setData(rows);
-    } catch (err) {
-      console.error(err);
-      toast.error('Erro ao carregar saídas de campo.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const fetchGroups = async () => {
     try {
       const rows = await api.getFieldServiceGroups();
@@ -144,10 +117,30 @@ export function FieldServiceAssignments({
 
   useEffect(() => {
     fetchGroups();
-    fetchAssignments();
+  }, [currentMonth, currentYear]);
+
+  useEffect(() => {
+    let active = true;
+    api.getFieldServiceAssignments(currentMonth, currentYear)
+      .then(rows => {
+        if (active) setData(rows);
+      })
+      .catch(error => {
+        if (!active) return;
+        console.error(error);
+        toast.error('Erro ao carregar saídas de campo.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [currentMonth, currentYear]);
 
   const prevMonth = () => {
+    setLoading(true);
+    setData([]);
     if (currentMonth === 0) {
       setCurrentMonth(11);
       setCurrentYear(value => value - 1);
@@ -158,6 +151,8 @@ export function FieldServiceAssignments({
   };
 
   const nextMonth = () => {
+    setLoading(true);
+    setData([]);
     if (currentMonth === 11) {
       setCurrentMonth(0);
       setCurrentYear(value => value + 1);
@@ -319,8 +314,11 @@ export function FieldServiceAssignments({
       .filter(Boolean)
   );
   const availableRuralSaturdays = saturdays.filter(saturday => !currentRuralSaturdayLabels.has(saturday.label));
-  const hasFixedCategoriesGenerated = FIXED_CATEGORIES.every(category =>
-    data.some(item => item.category === category)
+  const missingOptionalWeekdays = OPTIONAL_WEEKDAYS.filter(day =>
+    !data.some(item => item.category === day.category)
+  );
+  const hasFixedCategoriesGenerated = FIELD_SERVICE_WEEKDAYS.every(day =>
+    day.optional || data.some(item => item.category === day.category)
   );
   const hasSaturdayRowsGenerated = saturdays.every(saturday =>
     data.some(item => item.category === 'Sábado' && item.weekday === saturday.label)
@@ -357,9 +355,26 @@ export function FieldServiceAssignments({
     }
   };
 
+  const handleAddWeekday = async (day: FieldServiceWeekday) => {
+    if (!canCreate || loading || saving || generating) return;
+
+    try {
+      setSaving(true);
+      const created = await api.createFieldServiceAssignment(
+        buildFieldServiceWeekdayRow(day, currentMonth, currentYear),
+      );
+      setData(prev => [...prev, created]);
+      toast.success(`${day.category} adicionada.`);
+    } catch (err: any) {
+      toast.error(err.message || 'Erro ao adicionar saída de campo.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleDeleteRow = async (id: string, category: string) => {
     if (!canCreate) return;
-    if (!window.confirm('Excluir esta linha?')) return;
+    if (!window.confirm(`Excluir esta linha de ${category}?`)) return;
 
     try {
       setSaving(true);
@@ -434,9 +449,11 @@ export function FieldServiceAssignments({
       emptyMessage?: string;
     }> = [];
 
-    for (const category of FIXED_CATEGORIES) {
+    for (const day of FIELD_SERVICE_WEEKDAYS) {
+      const { category } = day;
       const items = data.filter(item => item.category === category);
-      const defaults = FIXED_DEFAULTS[category];
+      if (day.optional && items.length === 0 && data.length > 0) continue;
+      const defaults = buildFieldServiceWeekdayRow(day, currentMonth, currentYear);
 
       renderedGroups.push({
         category,
@@ -457,7 +474,7 @@ export function FieldServiceAssignments({
             assignment: null,
             dayLabel: category,
             displayTime: defaults.time,
-            displayResponsible: 'A definir',
+            displayResponsible: defaults.responsible,
             displayResponsible2: null,
             displayLocation: defaults.location,
           }],
@@ -641,13 +658,13 @@ export function FieldServiceAssignments({
   return (
     <div className="relative space-y-4" style={{ fontFamily: FIELD_SERVICE_FONT_FAMILY }}>
       <div className="bg-card rounded-xl border border-border p-3 flex items-center justify-between shadow-sm">
-        <button onClick={prevMonth} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+        <button onClick={prevMonth} disabled={saving || generating} aria-label="Mês anterior" className="p-2 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-40">
           <ChevronLeft size={18} className="text-gray-600" />
         </button>
         <h3 className="text-foreground" style={{ fontSize: '1rem' }}>
           {MONTHS[currentMonth]} {currentYear}
         </h3>
-        <button onClick={nextMonth} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+        <button onClick={nextMonth} disabled={saving || generating} aria-label="Próximo mês" className="p-2 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-40">
           <ChevronRight size={18} className="text-gray-600" />
         </button>
       </div>
@@ -679,7 +696,7 @@ export function FieldServiceAssignments({
             <div>
               <h4 className="text-foreground" style={{ fontSize: '0.95rem' }}>Gerar saídas do mês</h4>
               <p className="text-muted-foreground" style={{ fontSize: MIN_FONT_SIZE }}>
-                Segunda, terça, quarta e sexta são fixos. Sábado segue o calendário real e domingo cria uma linha por grupo.
+                Meses novos incluem quarta e quinta, que podem ser excluídas. Sábado segue o calendário e domingo tem uma linha por grupo.
               </p>
             </div>
             <button
@@ -711,6 +728,23 @@ export function FieldServiceAssignments({
         </p>
       </div>
 
+      {canCreate && !loading && data.length > 0 && missingOptionalWeekdays.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {missingOptionalWeekdays.map(day => (
+            <button
+              key={day.category}
+              type="button"
+              onClick={() => handleAddWeekday(day)}
+              disabled={saving || generating}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground hover:bg-muted disabled:opacity-60"
+            >
+              <Plus size={14} />
+              Adicionar {day.category.toLocaleLowerCase('pt-BR')}
+            </button>
+          ))}
+        </div>
+      )}
+
       {loading ? (
         <div className="rounded-xl border border-border bg-card p-12 text-center text-muted-foreground">
           Carregando saídas de campo...
@@ -722,7 +756,9 @@ export function FieldServiceAssignments({
             const isSunday = group.category === 'Domingo';
             const isSaturday = group.category === 'Sábado';
             const isRural = group.category === 'Sábado - Rural';
-            const hasActionsColumn = isRural || isSaturday;
+            const canDeleteRows = canCreate && (isSunday || isRural || isSaturday ||
+              OPTIONAL_WEEKDAYS.some(day => day.category === group.category));
+            const hasActionsColumn = canDeleteRows && !isSunday;
 
             return (
               <div key={group.category} className={`bg-white rounded-xl border ${colors.border} overflow-hidden`}>
@@ -806,7 +842,7 @@ export function FieldServiceAssignments({
                               <th className="px-3 py-1.5 text-left" style={{ width: hasActionsColumn ? '22%' : '25%' }}>
                                 Local
                               </th>
-                              {hasActionsColumn && canCreate && <th style={{ width: '12%' }} />}
+                              {hasActionsColumn && <th style={{ width: '12%' }} />}
                             </tr>
                           )}
                         </thead>
@@ -867,15 +903,16 @@ export function FieldServiceAssignments({
                                   <td className="px-3 py-1.5">
                                     {renderTextButton(row, 'location', 'Local', row.displayLocation, 'Sem local')}
                                   </td>
-                                  {hasActionsColumn && canCreate && (
+                                  {hasActionsColumn && (
                                     <td className="px-2 py-1.5 text-center">
                                       {row.assignment && (
                                         <button
                                           type="button"
-                                          onClick={() => handleDeleteRow(row.assignment!.id, isSaturday ? 'sábado' : 'sábado rural')}
-                                          disabled={saving}
+                                          onClick={() => handleDeleteRow(row.assignment!.id, group.category.toLocaleLowerCase('pt-BR'))}
+                                          disabled={saving || generating}
                                           className="inline-flex items-center justify-center rounded p-1 text-red-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
                                           title="Excluir linha"
+                                          aria-label={`Excluir ${row.dayLabel}`}
                                         >
                                           <Trash2 size={13} />
                                         </button>
@@ -903,13 +940,14 @@ export function FieldServiceAssignments({
                                   não gerada
                                 </span>
                               )}
-                              {canCreate && (isSunday || isSaturday || isRural) && row.assignment && (
+                              {canDeleteRows && row.assignment && (
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteRow(row.assignment!.id, isSunday ? 'domingo' : isSaturday ? 'sábado' : 'sábado rural')}
-                                  disabled={saving}
+                                  onClick={() => handleDeleteRow(row.assignment!.id, group.category.toLocaleLowerCase('pt-BR'))}
+                                  disabled={saving || generating}
                                   className="inline-flex items-center justify-center rounded p-1 text-red-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
                                   title="Excluir linha"
+                                  aria-label={`Excluir ${row.groupName || row.dayLabel}`}
                                 >
                                   <Trash2 size={13} />
                                 </button>

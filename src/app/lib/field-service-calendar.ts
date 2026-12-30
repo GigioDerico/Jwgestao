@@ -20,3 +20,25 @@ export function getSaturdaysForMonth(monthIndex: number, year: number): FieldSer
 
   return saturdays;
 }
+
+export const FIELD_SERVICE_WEEKDAYS = [
+  { category: 'Segunda-feira', time: '08:45', optional: false },
+  { category: 'Terça-feira', time: '16:30', optional: false },
+  { category: 'Quarta-feira', time: '08:45', optional: true },
+  { category: 'Quinta-feira', time: '08:45', optional: true },
+  { category: 'Sexta-feira', time: '08:45', optional: false },
+] as const;
+
+export type FieldServiceWeekday = (typeof FIELD_SERVICE_WEEKDAYS)[number];
+
+export function buildFieldServiceWeekdayRow(day: FieldServiceWeekday, monthIndex: number, year: number) {
+  return {
+    month: monthIndex + 1,
+    year,
+    weekday: day.category,
+    time: day.time,
+    responsible: 'A definir',
+    location: 'Salão do Reino',
+    category: day.category,
+  };
+}

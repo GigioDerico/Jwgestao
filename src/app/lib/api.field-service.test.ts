@@ -43,6 +43,39 @@ const baseRow = {
   category: 'Segunda-feira',
 };
 
+describe('field service month generation', () => {
+  beforeEach(() => {
+    responses.clear();
+    queries.length = 0;
+  });
+
+  function generatedRows() {
+    const insert = queries.flatMap(query => query.operations).find(([method]) => method === 'insert');
+    return insert?.[1];
+  }
+
+  it('includes Wednesday and Thursday when generating a new month', async () => {
+    await api.ensureFieldServiceAssignmentsForMonth(8, 2026);
+
+    expect(generatedRows()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ month: 9, category: 'Quarta-feira' }),
+      expect.objectContaining({ month: 9, category: 'Quinta-feira', weekday: 'Quinta-feira', time: '08:45' }),
+    ]));
+  });
+
+  it('leaves absent optional days out when completing an existing month', async () => {
+    responses.set('field_service_assignments', { data: [baseRow], error: null });
+
+    await api.ensureFieldServiceAssignmentsForMonth(8, 2026);
+
+    expect(generatedRows()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ category: 'Sexta-feira' }),
+    ]));
+    expect(generatedRows()).not.toContainEqual(expect.objectContaining({ category: 'Quarta-feira' }));
+    expect(generatedRows()).not.toContainEqual(expect.objectContaining({ category: 'Quinta-feira' }));
+  });
+});
+
 describe('field service assignments mapping', () => {
   beforeEach(() => {
     from.mockClear();
