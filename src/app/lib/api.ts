@@ -3,6 +3,8 @@ import { supabase } from './supabase';
 import { readThroughCache } from './offline-cache';
 import { Database } from './supabase-types';
 import { getMeetingDatesForMonth } from './audio-video-calendar';
+import { buildAudioVideoCopy, getPreviousAudioVideoAssignmentsByDate, type AudioVideoMemberOption } from './audio-video-copy';
+import { isMemberEligibleForAssignments } from './assignment-member-eligibility';
 import { DEFAULT_MEETING_WEEKDAYS, validateMeetingWeekdays, type MeetingWeekdays } from './meeting-calendar';
 import { buildFieldServiceWeekdayRow, FIELD_SERVICE_WEEKDAYS, getSaturdaysForMonth } from './field-service-calendar';
 import { buildPublicAppUrl } from './public-url';
@@ -1196,6 +1198,19 @@ export const api = {
     return (data || []).map(mapAudioVideoAssignment);
   },
 
+  async getAudioVideoEligibleMembers(): Promise<AudioVideoMemberOption[]> {
+    const { data, error } = await supabase
+      .from('members')
+      .select('id, full_name, spiritual_status, approved_sound, approved_image, approved_stage, approved_roving_mic, approved_indicadores, member_transfers!member_transfers_member_id_fkey(cancelled_at)')
+      .or('approved_audio_video.eq.true,approved_sound.eq.true,approved_image.eq.true,approved_stage.eq.true,approved_roving_mic.eq.true,approved_indicadores.eq.true')
+      .order('full_name');
+
+    if (error) throw error;
+    return (data || []).filter(member =>
+      isMemberEligibleForAssignments(member) && !member.member_transfers.some(transfer => transfer.cancelled_at === null),
+    );
+  },
+
   async getAudioVideoAssignmentById(id: string) {
     const { data, error } = await supabase
       .from('audio_video_assignments')
@@ -1233,17 +1248,36 @@ export const api = {
     return mapAudioVideoAssignment(data);
   },
 
-  async ensureAudioVideoAssignmentsForMonth(monthIndex: number, year: number) {
-    const [weekdays, existingAssignments] = await Promise.all([
+  async ensureAudioVideoAssignmentsForMonth(
+    monthIndex: number,
+    year: number,
+    { copyPreviousMonth = false, fillExisting = false } = {},
+  ) {
+    const previousMonth = new Date(year, monthIndex - 1, 1, 12);
+    const [weekdays, existingAssignments, previousAssignments, eligibleMembers] = await Promise.all([
       this.getMeetingWeekdays({ fresh: true }),
       this.getAudioVideoAssignments(monthIndex, year),
+      copyPreviousMonth ? this.getAudioVideoAssignments(previousMonth.getMonth(), previousMonth.getFullYear()) : [],
+      copyPreviousMonth ? this.getAudioVideoEligibleMembers() : [],
     ]);
     const meetingDates = getMeetingDatesForMonth(monthIndex, year, weekdays);
-    const existingDates = new Set(existingAssignments.map(assignment => assignment.date));
+    const existingByDate = new Map(existingAssignments.map(assignment => [assignment.date, assignment]));
+    const sources = getPreviousAudioVideoAssignmentsByDate(monthIndex, year, weekdays, previousAssignments);
     let createdCount = 0;
+    let copiedCount = 0;
 
     for (const meetingDate of meetingDates) {
-      if (existingDates.has(meetingDate.date)) {
+      const existing = existingByDate.get(meetingDate.date);
+      if (existing && !fillExisting) continue;
+      const source = sources.get(meetingDate.date);
+      const copy = source ? buildAudioVideoCopy(source, existing, eligibleMembers) : {};
+      const hasCopy = Object.keys(copy).length > 0;
+
+      if (existing) {
+        if (hasCopy) {
+          await this.updateAudioVideoAssignment(existing.id, copy, { onlyVacant: true });
+          copiedCount += 1;
+        }
         continue;
       }
 
@@ -1256,20 +1290,26 @@ export const api = {
         roving_mic_1: 'A definir',
         roving_mic_2: 'A definir',
         attendants: [],
+        ...copy,
       });
-      existingDates.add(meetingDate.date);
       createdCount += 1;
+      if (hasCopy) copiedCount += 1;
     }
 
     const assignments = await this.getAudioVideoAssignments(monthIndex, year);
     return {
       assignments,
       createdCount,
+      copiedCount,
       weekdays,
     };
   },
 
-  async updateAudioVideoAssignment(id: string, input: Partial<CreateAudioVideoAssignmentInput>) {
+  async updateAudioVideoAssignment(
+    id: string,
+    input: Partial<CreateAudioVideoAssignmentInput>,
+    { onlyVacant = false } = {},
+  ) {
     const payload: Record<string, any> = {};
     if (input.date !== undefined) payload.date = input.date;
     if (input.weekday !== undefined) payload.weekday = input.weekday;
@@ -1286,14 +1326,25 @@ export const api = {
     if (input.attendants !== undefined) payload.attendants = input.attendants;
     if (input.attendants_member_ids !== undefined) payload.attendants_member_ids = input.attendants_member_ids;
 
-    const { data, error } = await supabase
+    let update = supabase
       .from('audio_video_assignments')
       .update(payload)
-      .eq('id', id)
-      .select('*')
-      .single();
+      .eq('id', id);
+
+    if (onlyVacant) {
+      for (const column of ['sound', 'image', 'stage', 'roving_mic_1', 'roving_mic_2'] as const) {
+        if (input[column] === undefined) continue;
+        update = update.in(column, ['', 'A definir']).is(`${column}_member_id`, null);
+      }
+      if (input.attendants !== undefined) {
+        update = update.eq('attendants', '{}').eq('attendants_member_ids', '{}');
+      }
+    }
+
+    const { data, error } = await update.select('*').maybeSingle();
 
     if (error) throw new Error(formatDatabaseWriteError('Erro ao atualizar designação de áudio e vídeo', error));
+    if (!data) throw new Error('A designação mudou durante a edição. Atualize a escala e tente novamente.');
     await this.syncAudioVideoAssignmentNotifications(data.id);
     return mapAudioVideoAssignment(data);
   },

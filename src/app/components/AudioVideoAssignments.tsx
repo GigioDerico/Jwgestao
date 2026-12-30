@@ -3,11 +3,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
-import { supabase } from '../lib/supabase';
 import { getMeetingDatesForMonth, type AudioVideoMeetingDate } from '../lib/audio-video-calendar';
+import type { AudioVideoMemberOption as MemberOption } from '../lib/audio-video-copy';
 import { MEETING_WEEKDAYS, type MeetingWeekdays } from '../lib/meeting-calendar';
 import { downloadElementAsImage, downloadElementAsPdf } from '../lib/dom-export';
-import { isMemberEligibleForAssignments } from '../lib/assignment-member-eligibility';
 import { ExportActions } from './ExportActions';
 import type { AudioVideoAssignment } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -19,17 +18,6 @@ const MONTHS = [
 
 type AudioVideoRoleKey = 'sound' | 'image' | 'stage' | 'rovingMic1' | 'rovingMic2';
 type AudioVideoFilterRoleKey = AudioVideoRoleKey | 'attendants';
-
-interface MemberOption {
-  id: string;
-  full_name: string;
-  approved_audio_video?: boolean;
-  approved_sound?: boolean;
-  approved_image?: boolean;
-  approved_stage?: boolean;
-  approved_roving_mic?: boolean;
-  approved_indicadores?: boolean;
-}
 
 interface CalendarRow extends AudioVideoMeetingDate {
   assignment: AudioVideoAssignment | null;
@@ -108,6 +96,7 @@ export function AudioVideoAssignments({
   const [attendantsModal, setAttendantsModal] = useState<{ id: string; values: string[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [copyPreviousMonth, setCopyPreviousMonth] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState<'image' | 'pdf' | null>(null);
   const [nameFilter, setNameFilter] = useState('');
@@ -233,42 +222,7 @@ export function AudioVideoAssignments({
     });
 
   const loadEligibleMembers = async () => {
-    const { data: rows, error } = await supabase
-      .from('members')
-      .select('id, full_name, spiritual_status, approved_audio_video, approved_sound, approved_image, approved_stage, approved_roving_mic, approved_indicadores')
-      .or('approved_audio_video.eq.true,approved_sound.eq.true,approved_image.eq.true,approved_stage.eq.true,approved_roving_mic.eq.true,approved_indicadores.eq.true')
-      .order('full_name');
-
-    if (error) {
-      throw error;
-    }
-
-    setMembers(
-      (rows || [])
-        .filter((member: any) => isMemberEligibleForAssignments(member?.spiritual_status ?? member?.spiritualStatus))
-        .map((member: any) => ({
-        id: member.id,
-        full_name: member.full_name,
-        approved_audio_video: Boolean(
-          member.approved_audio_video ?? member.approvedAudioVideo
-        ),
-        approved_sound: Boolean(
-          member.approved_sound ?? member.approvedSound
-        ),
-        approved_image: Boolean(
-          member.approved_image ?? member.approvedImage
-        ),
-        approved_stage: Boolean(
-          member.approved_stage ?? member.approvedStage
-        ),
-        approved_roving_mic: Boolean(
-          member.approved_roving_mic ?? member.approvedRovingMic
-        ),
-        approved_indicadores: Boolean(
-          member.approved_indicadores ?? member.approvedIndicadores
-        ),
-      }))
-    );
+    setMembers(await api.getAudioVideoEligibleMembers());
   };
 
   useEffect(() => {
@@ -282,6 +236,7 @@ export function AudioVideoAssignments({
     let active = true;
     setLoading(true);
     setHiddenDates(new Set());
+    setCopyPreviousMonth(false);
     Promise.allSettled([
       api.getAudioVideoAssignments(currentMonth, currentYear),
       api.getMeetingWeekdays(),
@@ -454,11 +409,18 @@ export function AudioVideoAssignments({
 
     try {
       setGenerating(true);
-      const result = await api.ensureAudioVideoAssignmentsForMonth(currentMonth, currentYear);
+      const result = await api.ensureAudioVideoAssignmentsForMonth(currentMonth, currentYear, {
+        copyPreviousMonth,
+        fillExisting: canEdit,
+      });
       setData(result.assignments);
       setMeetingWeekdays(result.weekdays);
 
-      if (result.createdCount > 0) {
+      if (copyPreviousMonth) {
+        const summary = `${result.createdCount} dia(s) criado(s). Designações copiadas em ${result.copiedCount} dia(s).`;
+        if (result.copiedCount > 0) toast.success(summary);
+        else toast.info(summary);
+      } else if (result.createdCount > 0) {
         toast.success(`${result.createdCount} dia(s) criado(s) para ${MONTHS[currentMonth]} ${currentYear}.`);
       } else {
         toast.success('Este mês já estava completo.');
@@ -789,11 +751,22 @@ export function AudioVideoAssignments({
               {generating ? 'Gerando...' : 'Gerar mês'}
             </button>
           </div>
-          <div className="px-4 py-3">
+          <div className="space-y-2 px-4 py-3">
+            <label className="flex items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={copyPreviousMonth}
+                disabled={loading || generating || saving}
+                onChange={event => setCopyPreviousMonth(event.target.checked)}
+              />
+              Copiar designações do mês anterior
+            </label>
             <p className="text-muted-foreground" style={{ fontSize: '14px' }}>
               {loading
                 ? 'Carregando dados salvos do mês...'
-                : 'Clique em cada cargo para escolher os membros habilitados. Dias ainda não gerados aparecem vazios.'}
+                : canEdit
+                  ? 'A cópia preenche funções vagas nas reuniões correspondentes.'
+                  : 'A cópia preenche as funções dos dias criados nesta geração.'}
             </p>
           </div>
         </div>

@@ -6,6 +6,10 @@ export interface AudioVideoMeetingDate {
 }
 
 export function getMeetingDatesForMonth(monthIndex: number, year: number, days: MeetingWeekdays): AudioVideoMeetingDate[] {
+  return getAudioVideoDatesForWeekdays(monthIndex, year, [days.midweek, days.weekend]);
+}
+
+export function getAudioVideoDatesForWeekdays(monthIndex: number, year: number, days: number[]): AudioVideoMeetingDate[] {
   const lastDay = new Date(year, monthIndex + 1, 0).getDate();
   const dates: AudioVideoMeetingDate[] = [];
 
@@ -13,7 +17,7 @@ export function getMeetingDatesForMonth(monthIndex: number, year: number, days: 
     const currentDate = new Date(year, monthIndex, day, 12);
     const weekday = currentDate.getDay();
 
-    if (weekday !== days.midweek && weekday !== days.weekend) {
+    if (!days.includes(weekday)) {
       continue;
     }
 

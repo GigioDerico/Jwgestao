@@ -30,6 +30,7 @@ vi.mock('./offline-cache', () => ({
 
 import { api } from './api';
 import { getNextMeetingDate } from './meeting-calendar';
+import type { AudioVideoAssignment } from '../types';
 
 describe('assignment calendar API lookups', () => {
   beforeEach(() => {
@@ -116,5 +117,48 @@ describe('configured meeting days', () => {
     await expect(api.setMeetingWeekdays({ midweek: 3, weekend: 3 })).rejects.toThrow('dias diferentes');
 
     expect(setSetting).toHaveBeenCalledExactlyOnceWith('meeting_weekdays', '{"midweek":3,"weekend":6}');
+  });
+
+  it('copies December roles into January by meeting order and preserves existing roles', async () => {
+    const row = (date: string, values: Partial<AudioVideoAssignment>): AudioVideoAssignment => ({
+      id: date, date, weekday: '', sound: 'A definir', image: 'A definir', stage: 'A definir',
+      rovingMic1: 'A definir', rovingMic2: 'A definir', attendants: [], ...values,
+    });
+    const january = [row('2027-01-06', { sound: 'Alex', soundMemberId: 'a' })];
+    const december = [
+      row('2026-12-03', {
+        sound: 'Bruno', soundMemberId: 'b',
+        stage: 'Bruno', stageMemberId: 'b',
+        rovingMic1: 'Alex', rovingMic1MemberId: 'a',
+      }),
+      row('2026-12-06', {
+        sound: 'Alex', soundMemberId: 'a', image: 'Bruno', imageMemberId: 'b', attendants: ['Caio'],
+      }),
+    ];
+    vi.spyOn(api, 'getMeetingWeekdays').mockResolvedValue({ midweek: 3, weekend: 6 });
+    const getAssignments = vi.spyOn(api, 'getAudioVideoAssignments')
+      .mockImplementation(async month => month === 11 ? december : january);
+    vi.spyOn(api, 'getAudioVideoEligibleMembers').mockResolvedValue([
+      { id: 'a', full_name: 'Alex', approved_sound: true, approved_roving_mic: true },
+      { id: 'b', full_name: 'Bruno', approved_sound: true, approved_stage: true },
+      { id: 'c', full_name: 'Caio', approved_indicadores: true },
+    ]);
+    const create = vi.spyOn(api, 'createAudioVideoAssignment').mockImplementation(async input => row(input.date, {}));
+    const update = vi.spyOn(api, 'updateAudioVideoAssignment').mockResolvedValue(january[0]);
+
+    const result = await api.ensureAudioVideoAssignmentsForMonth(0, 2027, {
+      copyPreviousMonth: true, fillExisting: true,
+    });
+
+    expect(getAssignments).toHaveBeenCalledWith(11, 2026);
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      '2027-01-06', { stage: 'Bruno', stage_member_id: 'b' }, { onlyVacant: true },
+    );
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      date: '2027-01-02', weekday: 'Sábado', sound_member_id: 'a',
+      image: 'A definir', attendants: ['Caio'], attendants_member_ids: ['c'],
+    }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ date: '2027-01-13', stage: 'A definir' }));
+    expect(result.copiedCount).toBe(2);
   });
 });
